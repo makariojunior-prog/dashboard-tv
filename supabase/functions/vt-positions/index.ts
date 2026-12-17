@@ -62,7 +62,16 @@ async function fetchPositions(): Promise<unknown> {
     return fetchPositions();
   }
   if (!res.ok) throw new Error(`VT positions HTTP ${res.status}`);
-  return await res.json();
+  return somenteCampos(await res.json());
+}
+
+// Só o que o mapa da TV usa. A Velotrack manda junto dados do aparelho (inclusive a
+// senha do Bluetooth do rastreador), que nunca podem sair daqui.
+const CAMPOS = ["latitude", "longitude", "connected", "speed", "vehicle_code", "description", "driver", "address"];
+
+function somenteCampos(positions: unknown) {
+  if (!Array.isArray(positions)) throw new Error("Resposta inesperada da Velotrack");
+  return positions.map((p: Record<string, unknown>) => Object.fromEntries(CAMPOS.map((c) => [c, p[c]])));
 }
 
 function corsHeaders(origin: string | null) {
