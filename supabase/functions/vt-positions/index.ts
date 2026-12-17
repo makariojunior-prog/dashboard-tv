@@ -77,9 +77,26 @@ function somenteCampos(positions: unknown) {
 function corsHeaders(origin: string | null) {
   return {
     "Access-Control-Allow-Origin": origin && ALLOWED_ORIGINS.has(origin) ? origin : "https://tv.cantinaemcasa.com",
-    "Access-Control-Allow-Headers": "authorization, apikey, content-type",
+    "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-tv-token",
     "Access-Control-Allow-Methods": "GET, OPTIONS",
   };
+}
+
+// Chave que a TV recebe ao acertar o PIN (RPC tv_login). Enquanto for false, quem não manda
+// chave ainda passa (TV antiga); chave errada é sempre recusada. Vira true quando a TV nova estiver no ar.
+const EXIGIR_CHAVE = false;
+
+async function chaveAceita(req: Request): Promise<boolean> {
+  const token = req.headers.get("x-tv-token");
+  if (!token) return !EXIGIR_CHAVE;
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/rest/v1/rpc/tv_sessao_valida`, {
+    method: "POST",
+    headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ p_token: token }),
+  });
+  if (!res.ok) throw new Error(`tv_sessao_valida HTTP ${res.status}`);
+  return (await res.json()) === true;
 }
 
 Deno.serve(async (req) => {
@@ -94,6 +111,13 @@ Deno.serve(async (req) => {
   }
 
   try {
+    if (!(await chaveAceita(req))) {
+      return new Response(JSON.stringify({ error: "Chave da TV inválida: digite o PIN de novo." }), {
+        status: 401,
+        headers: { ...cors, "Content-Type": "application/json" },
+      });
+    }
+
     if (cache && Date.now() - cache.at < CACHE_MS) {
       return new Response(JSON.stringify(cache.vehicles), {
         headers: { ...cors, "Content-Type": "application/json" },
