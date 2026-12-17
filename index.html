@@ -260,16 +260,30 @@ window.onerror = function(msg, src, line) {
   var entered = '';
   var busy = false;
 
-  // O PIN nunca chega ao navegador: a conferência é feita no banco (função tv_verify_pin).
-  function verificarPin(code) {
-    return fetch(SB_URL + '/rest/v1/rpc/tv_verify_pin', {
+  // Chave desta TV: sem ela o banco não entrega o painel, as notícias nem o rastreamento.
+  var CHAVE = 'tv_token';
+  var token = '';
+  try { token = localStorage.getItem(CHAVE) || ''; } catch(e) {}
+
+  window._tvToken = function() { return token; };
+
+  // O banco recusou a chave (o PIN foi trocado): esquece e volta para a tela do PIN.
+  window._tvSemAcesso = function() {
+    token = '';
+    try { localStorage.removeItem(CHAVE); } catch(e) {}
+    location.reload();
+  };
+
+  // O PIN nunca fica no navegador: o banco confere e devolve a chave (função tv_login).
+  function entrar(code) {
+    return fetch(SB_URL + '/rest/v1/rpc/tv_login', {
       method: 'POST',
       headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' },
       body: JSON.stringify({ p_pin: code })
     }).then(function(r) {
       if (!r.ok) throw new Error('http ' + r.status);
       return r.json();
-    }).then(function(ok) { return ok === true; });
+    }).then(function(t) { return typeof t === 'string' ? t : ''; });
   }
 
   function atualizarPontos() {
@@ -296,16 +310,17 @@ window.onerror = function(msg, src, line) {
       if (entered.length === 4) {
         busy = true;
         var tentativa = entered;
-        verificarPin(tentativa).then(function(ok) {
-          if (ok) {
-            try { sessionStorage.setItem('tv_auth', '1'); } catch(e) {}
+        entrar(tentativa).then(function(chave) {
+          if (chave) {
+            token = chave;
+            try { localStorage.setItem(CHAVE, chave); } catch(e) {}
             var ps = document.getElementById('pin-screen');
             var ma = document.getElementById('main-app');
             if (ps) ps.style.display = 'none';
             if (ma) ma.style.removeProperty('display');
             if (typeof window._pinOk === 'function') window._pinOk();
           } else {
-            mostrarErro('PIN incorreto. Tente novamente.');
+            mostrarErro('PIN não aceito. Após 30 erros em 24 h o acesso bloqueia.');
             entered = '';
           }
         }).catch(function() {
@@ -328,15 +343,13 @@ window.onerror = function(msg, src, line) {
     else if (e.key === 'Backspace') window._pin('DEL');
   });
 
-  // Sessão já autenticada? — apenas esconde pin-screen (main-app ainda não está no DOM)
-  try {
-    if (sessionStorage.getItem('tv_auth')) {
-      var ps = document.getElementById('pin-screen');
-      if (ps) ps.style.display = 'none';
-      window._pinAlreadyOk = true;
-      // main-app será mostrado por startDashboard() quando o main script rodar
-    }
-  } catch(e) {}
+  // TV que já tem chave — apenas esconde pin-screen (main-app ainda não está no DOM)
+  if (token) {
+    var ps = document.getElementById('pin-screen');
+    if (ps) ps.style.display = 'none';
+    window._pinAlreadyOk = true;
+    // main-app será mostrado por startDashboard() quando o main script rodar
+  }
 })();
 </script>
 
@@ -400,7 +413,7 @@ window.onerror = function(msg, src, line) {
     </div>
   </header>
 
-  <!-- BARRA DE NOTÍCIAS do Comercial (RPC tv_noticias; some quando não há notícia publicada) -->
+  <!-- BARRA DE NOTÍCIAS do Comercial (RPC tv_painel_noticias; some quando não há notícia publicada) -->
   <div id="noticias-bar" style="display:none;flex-shrink:0;height:3.25rem;background:#0f172a;border-bottom:1px solid rgba(71,85,105,0.5);overflow:hidden;position:relative;">
     <div id="noticias-faixa" class="noticias-faixa" style="position:absolute;top:0;bottom:0;left:0;display:flex;align-items:center;width:max-content;white-space:nowrap;"></div>
   </div>
@@ -435,7 +448,7 @@ if (!Promise.allSettled) {
 }
 
 /* ---------- PIN Gate — tratado pelo script inline acima do main-app ---------- */
-// _pin(), _pinOk, _pinAlreadyOk definidos no bloco inline (PIN validado no banco via tv_verify_pin)
+// _pin(), _pinOk, _pinAlreadyOk, _tvToken(), _tvSemAcesso() definidos no bloco inline (PIN e chave)
 
 /* ---------- Supabase (protegido: falha silenciosa se CDN indisponível) ---------- */
 const SUPABASE_URL = 'https://taicaxtjtikdajmhtsxc.supabase.co';
@@ -479,7 +492,7 @@ async function loadMapDeps() {
 }
 
 async function fetchRastreamento() {
-  const res = await fetch(VT_PROXY_URL, { headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + SUPABASE_KEY } });
+  const res = await fetch(VT_PROXY_URL, { headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + SUPABASE_KEY, 'x-tv-token': window._tvToken() } });
   if (!res.ok) throw new Error(`VT proxy HTTP ${res.status}`);
   return await res.json();   // array of vehicles
 }
@@ -739,8 +752,8 @@ function escapeHtml(s) {
  * Antes: ~10 requisições REST separadas por ciclo (uma por tabela/seção),
  * rodando a cada REFRESH_INTERVAL, 24h por dia, todo santo dia — o maior
  * contribuinte identificado para o consumo de egress do projeto.
- * Agora: 1 única chamada RPC (tv_dashboard_snapshot, ver supabase/migrations
- * em comercial-crm) que roda as mesmas queries no servidor e devolve tudo
+ * Agora: 1 única chamada RPC (tv_painel, que chama tv_dashboard_snapshot; ver
+ * supabase/migrations em comercial-crm) que roda as mesmas queries no servidor e devolve tudo
  * num JSON só. As funções abaixo viram transformações puras (síncronas)
  * sobre esse snapshot — mesmos filtros, mesmos limits, mesmo resultado. */
 function buildPedidos(snap) {
@@ -807,12 +820,13 @@ async function fetchAll() {
   const keys = ['pedidos', 'agenda', 'rotas', 'visitas', 'alertas'];
   keys.forEach(key => { state.loading[key] = true; state.errors[key] = false; });
 
-  const { data: snap, error } = await db.rpc('tv_dashboard_snapshot');
+  const { data: snap, error } = await db.rpc('tv_painel', { p_token: window._tvToken() });
+  if (error && error.code === 'PT401') { window._tvSemAcesso(); return; }
 
   keys.forEach(key => { state.loading[key] = false; });
 
   if (error || !snap) {
-    console.error('[tv_dashboard_snapshot] fetch error:', error);
+    console.error('[tv_painel] fetch error:', error);
     keys.forEach(key => { state.data[key] = null; state.errors[key] = true; });
     renderCurrentSlide();
     return;
@@ -1604,7 +1618,8 @@ async function fetchNoticias() {
   const faixa = document.getElementById('noticias-faixa');
   if (!db || !bar || !faixa) return;
   try {
-    const res = await db.rpc('tv_noticias');
+    const res = await db.rpc('tv_painel_noticias', { p_token: window._tvToken() });
+    if (res.error && res.error.code === 'PT401') { window._tvSemAcesso(); return; }
     const itens = Array.isArray(res.data) ? res.data : [];
     if (res.error || itens.length === 0) { bar.style.display = 'none'; return; }
     const um = itens.map(function(n) {
@@ -1621,7 +1636,7 @@ async function fetchNoticias() {
     faixa.innerHTML = um + um;
     bar.style.display = 'block';
   } catch (e) {
-    console.error('[tv_noticias] fetch error:', e);
+    console.error('[tv_painel_noticias] fetch error:', e);
   }
 }
 
@@ -1674,8 +1689,8 @@ if (document.readyState === 'loading') {
 /* ---------- Auto-atualização: recarrega a TV quando sai uma versão nova ----------
  * A TV fica dias com a mesma página aberta e só atualiza os dados, nunca o código; uma
  * correção publicada não chegava até alguém recarregar à mão. A cada 10 min compara a
- * página publicada com a que carregou e, se mudou, recarrega. O PIN fica na sessão
- * (sessionStorage), então não pede de novo. Sintaxe ES5 por causa de TVs com Chrome antigo. */
+ * página publicada com a que carregou e, se mudou, recarrega. A chave da TV fica no
+ * localStorage, então não pede o PIN de novo. Sintaxe ES5 por causa de TVs com Chrome antigo. */
 (function versionWatch() {
   var base = null;
   function assinatura(txt) {
