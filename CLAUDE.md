@@ -7,11 +7,14 @@ Acesso por **PIN**, fora do SSO do Portal (de propósito). Português (BR).
 - **Repositório público**: nunca coloque senha, token ou chave de serviço no código. Só a chave
   `anon` do Supabase fica no HTML. (Já houve vazamento de credencial do Velotrack; por isso o
   rastreamento passa pela edge function.)
-- Dados: RPC `tv_dashboard_snapshot` (Supabase `taicaxtjtikdajmhtsxc`, projeto compartilhado com
-  RH/CRM/Compras/Portal — não altere tabelas de outros domínios).
-- PIN: conferido no banco por `public.tv_verify_pin` (sem expor o PIN ao navegador; trava contra
-  força bruta em `tv_pin_attempts`). O PIN é gerenciado no Portal (`/admin/apps/tv`, aba PIN).
-  SQL em `supabase/tv-pin-1-funcao.sql` e `tv-pin-2-fechar-leitura-anonima.sql`.
+- Dados: RPCs `tv_painel` e `tv_painel_noticias` (Supabase `taicaxtjtikdajmhtsxc`, projeto
+  compartilhado com RH/CRM/Compras/Portal — não altere tabelas de outros domínios). As duas exigem a
+  chave da TV e chamam `tv_dashboard_snapshot()` / `tv_noticias()`.
+- PIN e chave: `public.tv_login(pin)` confere o PIN no banco e devolve a chave, guardada no
+  `localStorage` (`tv_token`); a mesma chave vai no header `x-tv-token` da `vt-positions`. Trocar o
+  PIN desconecta as TVs; 30 PINs errados em 24 h bloqueiam novos logins (trocar o PIN libera). O PIN é
+  gerenciado no Portal (`/admin/apps/tv`, aba PIN). SQL no repo `comercial-crm`
+  (`supabase/migrations/20261217210000_tv_chave_de_acesso.sql`).
 - Rastreamento: edge function `supabase/functions/vt-positions` (proxy do Velotrack; segredos
   `VT_USER`/`VT_PASS` nos Secrets do Supabase). Deploy:
   `npx supabase functions deploy vt-positions --project-ref taicaxtjtikdajmhtsxc --use-api`.
