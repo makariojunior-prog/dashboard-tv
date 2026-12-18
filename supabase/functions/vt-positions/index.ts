@@ -82,13 +82,10 @@ function corsHeaders(origin: string | null) {
   };
 }
 
-// Chave que a TV recebe ao acertar o PIN (RPC tv_login). Enquanto for false, quem não manda
-// chave ainda passa (TV antiga); chave errada é sempre recusada. Vira true quando a TV nova estiver no ar.
-const EXIGIR_CHAVE = false;
-
+// Só responde com a chave que a TV recebe ao acertar o PIN (RPC tv_login).
 async function chaveAceita(req: Request): Promise<boolean> {
   const token = req.headers.get("x-tv-token");
-  if (!token) return !EXIGIR_CHAVE;
+  if (!token) return false;
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/rest/v1/rpc/tv_sessao_valida`, {
     method: "POST",
