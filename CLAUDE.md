@@ -14,7 +14,9 @@ Acesso por **PIN**, fora do SSO do Portal (de propósito). Português (BR).
   `localStorage` (`tv_token`); a mesma chave vai no header `x-tv-token` da `vt-positions`. Trocar o
   PIN desconecta as TVs; 30 PINs errados em 24 h bloqueiam novos logins (trocar o PIN libera). O PIN é
   gerenciado no Portal (`/admin/apps/tv`, aba PIN). SQL no repo `comercial-crm`
-  (`supabase/migrations/20261217210000_tv_chave_de_acesso.sql`).
+  (`supabase/migrations/20261217210000_tv_chave_de_acesso.sql` e
+  `20261217213000_tv_fecha_acesso_antigo.sql`). Os `supabase/tv-pin-*.sql` daqui são históricos:
+  não rode de novo, reabririam o acesso.
 - Rastreamento: edge function `supabase/functions/vt-positions` (proxy do Velotrack; segredos
   `VT_USER`/`VT_PASS` nos Secrets do Supabase). Deploy:
   `npx supabase functions deploy vt-positions --project-ref taicaxtjtikdajmhtsxc --use-api`.
